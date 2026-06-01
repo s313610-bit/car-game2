@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>麗寶國際賽車場 G2 縮小版 - Lihpao Racing Challenge</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background-color: #1c1c1c;
+            color: #fff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        h1 {
+            margin-bottom: 5px;
+            color: #ff3333;
+            text-shadow: 0 0 10px rgba(255, 51, 51, 0.5);
+            font-size: 2rem;
+        }
+        .subtitle {
+            color: #bbb;
+            margin-bottom: 15px;
+            font-size: 1rem;
+        }
+        .game-container {
+            display: flex;
+            gap: 20px;
+            max-width: 1150px;
+            width: 100%;
+            justify-content: center;
+        }
+        canvas {
+            background-color: #27ae60; /* 草地綠 */
+            border: 5px solid #333;
+            border-radius: 12px;
+            box-shadow: 0 15px 35px rgba(0,0,0,0.6);
+        }
+        .sidebar {
+            width: 260px;
+            background-color: #262626;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.4);
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        .panel {
+            background-color: #1a1a1a;
+            padding: 12px;
+            border-radius: 8px;
+            border-left: 4px solid #ff3333;
+        }
+        .panel h3 {
+            margin: 0 0 6px 0;
+            font-size: 0.85rem;
+            color: #888;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .panel .value {
+            font-size: 1.7rem;
+            font-weight: bold;
+            font-family: 'Courier New', Courier, monospace;
+            color: #00f3ff;
+        }
+        .leaderboard ol {
+            margin: 0;
+            padding-left: 22px;
+            font-family: monospace;
+            color: #f1c40f;
+            font-size: 1.05rem;
+        }
+        .leaderboard li {
+            margin-bottom: 6px;
+        }
+        .controls-hint {
+            font-size: 0.85rem;
+            color: #ccc;
+            line-height: 1.5;
+        }
+        .btn-reset {
+            background-color: #e74c3c;
+            color: white;
+            border: none;
+            padding: 8px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: background 0.2s;
+        }
+        .btn-reset:hover { background-color: #c0392b; }
+    </style>
+</head>
+<body>
+
+    <h1>🏁 麗寶國際賽車場 - 縮小地圖挑戰 🏁</h1>
+    <div class="subtitle">精準還原台中麗寶 G2 賽道經典多彎佈局</div>
+
+    <div class="game-container">
+        <canvas id="gameCanvas" width="850" height="550"></canvas>
+
+        <div class="sidebar">
+            <div class="panel">
+                <h3>當前單圈時間</h3>
+                <div class="value" id="current-time">00:00.00</div>
+            </div>
+            <div class="panel">
+                <h3>最快單圈 (PB)</h3>
+                <div class="value" id="best-time">--:--.--</div>
+            </div>
+            <div class="panel">
+                <h3>當前時速</h3>
+                <div class="value" id="speed-val">0 km/h</div>
+            </div>
+            <div class="panel leaderboard">
+                <h3>🏆 麗寶英雄榜 (Top 5)</h3>
+                <ol id="leaderboard-list">
+                    <li>暫無紀錄</li>
+                </ol>
+                <button class="btn-reset" onclick="resetLeaderboard()" style="margin-top:10px; width:100%;">清除紀錄</button>
+            </div>
+            <div class="panel controls-hint">
+                <h3>🎮 操作說明</h3>
+                • <b>↑ / W</b>：油門加速<br>
+                • <b>↓ / S</b>：煞車 / 倒車<br>
+                • <b>← → / A D</b>：方向盤轉向<br>
+                <span style="color:#f39c12">• 規則：必須沿著灰色賽道逆時針行駛，開上綠色草地會大幅減速！</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // 遊戲狀態與計時
+        let lapStartTime = null;
+        let bestTime = localStorage.getItem('lihpao_pb_v2') ? parseFloat(localStorage.getItem('lihpao_pb_v2')) : null;
+        let leaderboard = JSON.parse(localStorage.getItem('lihpao_leaderboard_v2')) || [];
+        let hasStartedLap = false;
+        let checkpointPassed = false; // 防作弊檢查點
+
+        // 賽車初始物理狀態 (置於麗寶大直線起跑線上，朝左逆時針出發)
+        const car = {
+            x: 450,       
+            y: 470,       
+            width: 12,
+            length: 24,
+            angle: Math.PI, // 角度設定為 Math.PI (180度朝左)，因為麗寶通常是逆時針跑
+            speed: 0,
+            maxSpeed: 4.8,
+            accel: 0.14,
+            friction: 0.05,
+            turnSpeed: 0.055
+        };
+
+        // 按鍵控制
+        const keys = { w: false, s: false, a: false, d: false };
+        window.addEventListener('keydown', e => handleKey(e, true));
+        window.addEventListener('keyup', e => handleKey(e, false));
+
+        function handleKey(e, status) {
+            if (e.key === 'ArrowUp' || e.key.toLowerCase() === 'w') keys.w = status;
+            if (e.key === 'ArrowDown' || e.key.toLowerCase() === 's') keys.s = status;
+            if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'a') keys.a = status;
+            if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'd') keys.d = status;
+        }
+
+        // --- 麗寶賽車場 G2 縮小版真實軌道幾何點 (逆時針佈局) ---
+        const trackPoints = [
+            {x: 550, y: 470}, // 1. 起終點大直線右端
+            {x: 250, y: 470}, // 2. 大直線底部 (衝向 T1)
+            {x: 100, y: 440}, // 3. T1 - T2 高難度左彎
+            {x: 80,  y: 330}, // 4. T3 彎
+            {x: 160, y: 250}, // 5. T4 上坡段
+            {x: 280, y: 270}, // 6. T5 彎
+            {x: 340, y: 190}, // 7. T6 彎
+            {x: 260, y: 110}, // 8. T7 髮夾彎入口
+            {x: 350, y: 60},  // 9. T8 髮夾彎頂點
+            {x: 480, y: 100}, // 10. T9 彎
+            {x: 520, y: 180}, // 11. T10 經典 S 彎起點 (S1)
+            {x: 620, y: 140}, // 12. T11 (S2)
+            {x: 720, y: 200}, // 13. T12 (S3)
+            {x: 660, y: 280}, // 14. T13 越過山丘段
+            {x: 760, y: 350}, // 15. T14 進入大看台前彎道
+            {x: 720, y: 430}  // 16. T15 最後髮夾彎，接回主直線
+        ];
+        const TRACK_WIDTH = 48; // 縮小地圖適配的賽道寬度
+
+        // 檢查車子是否在灰色賽道內
+        function checkOnTrack(x, y) {
+            ctx.beginPath();
+            ctx.lineWidth = TRACK_WIDTH;
+            ctx.lineJoin = 'round';
+            ctx.lineCap = 'round';
+            ctx.moveTo(trackPoints[0].x, trackPoints[0].y);
+            for(let i=1; i<trackPoints.length; i++) ctx.lineTo(trackPoints[i].x, trackPoints[i].y);
+            ctx.closePath();
+            return ctx.isPointInStroke(x, y);
+        }
+
+        // 繪製麗寶縮小版賽道
+        function drawTrack() {
+            // 1. 繪製路沿石底色 (紅白相間外框)
+            ctx.beginPath();
+            ctx.lineWidth = TRACK_WIDTH + 6;
+            ctx.strokeStyle = '#fff'; // 紅格子的白色底
+            ctx.lineJoin = 'round';
+            ctx.lineCap = 'round';
+            ctx.moveTo(trackPoints[0].x, trackPoints[0].y);
+            for(let i=1; i<trackPoints.length; i++) ctx.lineTo(trackPoints[i].x, trackPoints[i].y);
+            ctx.closePath();
+            ctx.stroke();
+
+            // 紅色虛線覆蓋，做出賽道「紅白賽車路沿石」效果
+            ctx.strokeStyle = '#e74c3c';
+            ctx.setLineDash([15, 15]);
+            ctx.stroke();
+            ctx.setLineDash([]); // 恢復實線
+
+            // 2. 繪製灰色柏油路面
+            ctx.beginPath();
+            ctx.lineWidth = TRACK_WIDTH;
+            ctx.strokeStyle = '#3d3d3d'; // 賽道深灰色
+            ctx.lineJoin = 'round';
+            ctx.lineCap = 'round';
+            ctx.moveTo(trackPoints[0].x, trackPoints[0].y);
+            for(let i=1; i<trackPoints.length; i++) ctx.lineTo(trackPoints[i].x, trackPoints[i].y);
+            ctx.closePath();
+            ctx.stroke();
+
+            // 3. 繪製賽道中央導引虛線
+            ctx.beginPath();
+            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+            ctx.setLineDash([10, 15]);
+            ctx.moveTo(trackPoints[0].x, trackPoints[0].y);
+            for(let i=1; i<trackPoints.length; i++) ctx.lineTo(trackPoints[i].x, trackPoints[i].y);
+            ctx.closePath();
+            ctx.stroke();
+            ctx.setLineDash([]); 
+
+            // 4. 繪製起終點線 (位於大直線 X:450, Y:470 處)
+            ctx.save();
+            ctx.translate(450, 470);
+            ctx.lineWidth = 6;
+            ctx.strokeStyle = '#fff';
+            ctx.beginPath(); ctx.moveTo(0, -TRACK_WIDTH/2); ctx.lineTo(0, TRACK_WIDTH/2); ctx.stroke();
+            // 黑白格子旗條紋
+            ctx.strokeStyle = '#000';
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath(); ctx.moveTo(0, -TRACK_WIDTH/2); ctx.lineTo(0, TRACK_WIDTH/2); ctx.stroke();
+            ctx.restore();
+
+            // 5. 繪製防作弊檢查點視覺提示 (設在賽道後半段 T8 髮夾彎頂點 X:350, Y:60)
+            ctx.fillStyle = 'rgba(0, 243, 255, 0.15)';
+            ctx.beginPath();
+            ctx.arc(350, 60, TRACK_WIDTH/1.2, 0, Math.PI*2);
+            ctx.fill();
+        }
+
+        // 時間格式化器
+        function formatTime(ms) {
+            if (ms === null || isNaN(ms)) return "--:--.--";
+            let totalSeconds = ms / 1000;
+            let minutes = Math.floor(totalSeconds / 60);
+            let seconds = Math.floor(totalSeconds % 60);
+            let centiseconds = Math.floor((ms % 1000) / 10);
+            return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}.${centiseconds.toString().padStart(2, '0')}`;
+        }
+
+        // 更新排行榜
+        function updateLeaderboardUI() {
+            if (bestTime) document.getElementById('best-time').innerText = formatTime(bestTime);
+            const list = document.getElementById('leaderboard-list');
+            list.innerHTML = '';
+            if (leaderboard.length === 0) {
+                list.innerHTML = '<li>暫無紀錄</li>';
+                return;
+            }
+            leaderboard.sort((a,b) => a - b).slice(0, 5).forEach((time, index) => {
+                const li = document.createElement('li');
+                li.innerText = `${formatTime(time)}`;
+                if(index === 0) li.innerText += " 👑";
+                list.appendChild(li);
+            });
+        }
+
+        function resetLeaderboard() {
+            localStorage.removeItem('lihpao_pb_v2');
+            localStorage.removeItem('lihpao_leaderboard_v2');
+            bestTime = null;
+            leaderboard = [];
+            document.getElementById('best-time').innerText = "--:--.--";
+            updateLeaderboardUI();
+        }
+
+        // 核心更新迴圈
+        function update() {
+            // 物理控制
+            if (keys.w) {
+                car.speed += car.accel;
+            } else if (keys.s) {
+                car.speed -= car.accel;
+            } else {
+                if (car.speed > 0) car.speed = Math.max(0, car.speed - car.friction);
+                if (car.speed < 0) car.speed = Math.min(0, car.speed + car.friction);
+            }
+
+            // 地形減速偵測：是否跑在綠色草地上
+            const isOnTrack = checkOnTrack(car.x, car.y);
+            const currentMaxSpeed = isOnTrack ? car.maxSpeed : 0.9; // 衝出麗寶賽道極速暴跌
+            
+            if (car.speed > currentMaxSpeed) car.speed -= 0.25;
+            if (car.speed < -currentMaxSpeed) car.speed += 0.25;
+
+            // 轉向控制
+            if (Math.abs(car.speed) > 0.1) {
+                const moveDir = car.speed > 0 ? 1 : -1;
+                if (keys.a) car.angle -= car.turnSpeed * moveDir;
+                if (keys.d) car.angle += car.turnSpeed * moveDir;
+            }
+
+            // 更新賽車座標
+            car.x += Math.cos(car.angle) * car.speed;
+            car.y += Math.sin(car.angle) * car.speed;
+
+            // 即時車速換算
+            document.getElementById('speed-val').innerText = `${Math.round(Math.abs(car.speed) * 48)} km/h`;
+
+            // --- 麗寶單圈計時與防切西瓜邏輯 ---
+            // 觸發後半段 T8 檢查點 (X:350, Y:60)
+            const distToCheckpoint = Math.hypot(car.x - 350, car.y - 60);
+            if (distToCheckpoint < TRACK_WIDTH) {
+                checkpointPassed = true; 
+            }
+
+            // 通過起終點線 (X 在 446~454 之間，且 Y 在起跑大直線範圍內)
+            if (car.x >= 446 && car.x <= 454 && Math.abs(car.y - 470) < TRACK_WIDTH/2) {
+                if (!hasStartedLap) {
+                    // 第一圈踩線：開始計時
+                    lapStartTime = performance.now();
+                    hasStartedLap = true;
+                    checkpointPassed = false;
+                } else if (checkpointPassed) {
+                    // 通過檢查點並回到終點：完成一圈！
+                    const lapTime = performance.now() - lapStartTime;
+                    
+                    leaderboard.push(lapTime);
+                    leaderboard.sort((a,b) => a - b);
+                    localStorage.setItem('lihpao_leaderboard_v2', JSON.stringify(leaderboard));
+
+                    if (!bestTime || lapTime < bestTime) {
+                        bestTime = lapTime;
+                        localStorage.setItem('lihpao_pb_v2', bestTime);
+                        alert(`🔥 狂賀！你刷新了麗寶單圈 PB: ${formatTime(lapTime)}`);
+                    } else {
+                        alert(`🏁 衝線！單圈成績: ${formatTime(lapTime)}`);
+                    }
+
+                    // 自動開啟下一圈計時
+                    lapStartTime = performance.now();
+                    checkpointPassed = false;
+                    updateLeaderboardUI();
+                }
+            }
+
+            // 刷新計時器面板
+            if (hasStartedLap && lapStartTime) {
+                const elapsed = performance.now() - lapStartTime;
+                document.getElementById('current-time').innerText = formatTime(elapsed);
+            }
+        }
+
+        // 繪製車輛與場景
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 1. 繪製縮小版麗寶賽道
+            drawTrack();
+
+            // 2. 繪製賽車
+            ctx.save();
+            ctx.translate(car.x, car.y);
+            ctx.rotate(car.angle);
+
+            // 車身 (酷炫黃色跑車)
+            ctx.fillStyle = '#f1c40f'; 
+            ctx.fillRect(-car.length/2, -car.width/2, car.length, car.width);
+
+            // 車頂/車窗
+            ctx.fillStyle = '#111';
+            ctx.fillRect(-1, -car.width/2 + 2, car.length/2, car.width - 4);
+            
+            // 碳纖維黑尾翼
+            ctx.fillStyle = '#000';
+            ctx.fillRect(-car.length/2 - 2, -car.width/2 - 1, 2, car.width + 2);
+
+            ctx.restore();
+        }
+
+        // 遊戲運行主循環
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // 啟動遊戲
+        updateLeaderboardUI();
+        gameLoop();
+    </script>
+</body>
+</html>
